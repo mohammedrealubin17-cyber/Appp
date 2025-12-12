@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>CMD-Like (Windows 11 style) — Safe Demo</title>
+<style>
+  :root{
+    --bg:#0b0b0c;
+    --panel:#0f1720;
+    --title:#1f2937;
+    --accent:#0ea5e9;
+    --text:#e6e6e6;
+    --muted:#9ca3af;
+    --radius:12px;
+    --shadow: 0 10px 30px rgba(2,6,23,0.6);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, "Roboto Mono", monospace;
+  }
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,#0f1720 0%, #071023 100%);display:flex;align-items:center;justify-content:center}
+  /* floating terminal window */
+  .terminal {
+    width: 820px;
+    max-width: calc(100% - 24px);
+    height: 520px;
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.0));
+    box-shadow: var(--shadow);
+    overflow:hidden;
+    display:flex;
+    flex-direction:column;
+    border: 1px solid rgba(255,255,255,0.03);
+    position: relative;
+  }
+  .titlebar{
+    height:44px;
+    background: linear-gradient(180deg,var(--title), #111827);
+    display:flex;
+    align-items:center;
+    padding:8px 12px;
+    gap:12px;
+    color:var(--text);
+    user-select:none;
+    cursor:grab;
+  }
+  .title-actions{ margin-left:auto; display:flex; gap:8px; align-items:center }
+  .t-btn{
+    width:36px; height:28px; display:flex; align-items:center; justify-content:center;
+    border-radius:8px; font-size:12px;
+    background:transparent; color:var(--muted); border:none;
+  }
+  .t-btn:hover{ background:rgba(255,255,255,0.02); color:var(--text) }
+  .title-text{ font-weight:700; font-size:13px; letter-spacing:0.2px }
+  .console {
+    flex:1; padding:12px; display:flex; flex-direction:column; gap:8px;
+    background: linear-gradient(180deg,#050506, #070708);
+  }
+  .output {
+    flex:1; background:transparent; padding:12px; border-radius:6px; overflow:auto;
+    font-size:13px; color:var(--text); line-height:1.45; white-space:pre-wrap;
+    border: 1px solid rgba(255,255,255,0.02);
+  }
+  .prompt-row{ display:flex; gap:8px; align-items:center }
+  .prompt {
+    color:#8bd5ff; font-weight:700; min-width:120px;
+  }
+  .cmd-input {
+    flex:1; background:transparent; border:0; outline:none; color:var(--text);
+    font-family:inherit; font-size:13px;
+  }
+  .controls { padding:8px; display:flex; gap:8px; align-items:center; justify-content:flex-end }
+  .btn { padding:8px 12px; border-radius:8px; border:0; cursor:pointer; background:#111827; color:var(--text); font-weight:600 }
+  .btn.secondary{ background:transparent; color:var(--muted); border:1px solid rgba(255,255,255,0.02) }
+  .hint { color:var(--muted); font-size:12px; margin-top:6px }
+  .small { font-size:12px; color:var(--muted) }
+  /* responsive */
+  @media (max-width:640px){ .terminal{ width:calc(100% - 16px); height:70vh } }
+</style>
+</head>
+<body>
+  <div class="terminal" id="terminal" role="application" aria-label="Command prompt">
+    <div class="titlebar" id="titlebar">
+      <div style="display:flex;align-items:center;gap:10px">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="opacity:0.9"><rect x="3" y="5" width="18" height="14" rx="2" fill="#111827"/><path d="M8 9h8" stroke="#9ccfe8" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <div class="title-text">Command Prompt</div>
+      </div>
+
+      <div class="title-actions">
+        <button class="t-btn" id="minimize" title="Minimize">─</button>
+        <button class="t-btn" id="maximize" title="Toggle size">☐</button>
+        <button class="t-btn" id="close" title="Close">✕</button>
+      </div>
+    </div>
+
+    <div class="console">
+      <div class="output" id="output" tabindex="0" aria-live="polite"></div>
+
+      <div class="prompt-row" aria-hidden="false">
+        <div class="prompt" id="promptLabel">C:\Users\Guest&gt;</div>
+        <input id="cmd" class="cmd-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+               placeholder="Type a command (try 'help')">
+      </div>
+
+      <div class="controls">
+        <button class="btn secondary" id="helpBtn">Help</button>
+        <button class="btn" id="clearBtn">Clear</button>
+      </div>
+      <div class="hint" style="padding:0 12px 12px 12px">This is a browser-only simulation. It cannot run real system commands. To enable real commands, attach a secure backend (see comments).</div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const output = document.getElementById('output');
+  const cmdInput = document.getElementById('cmd');
+  const promptLabel = document.getElementById('promptLabel');
+  const helpBtn = document.getElementById('helpBtn');
+  const clearBtn = document.getElementById('clearBtn');
+
+  // Basic command history
+  let history = [];
+  let histIndex = -1;
+
+  // small in-memory "filesystem" demo (for dir/ls)
+  const fakeFS = {
+    "/": ["Program Files", "Users", "Windows", "pagefile.sys"],
+    "/Users/Guest": ["Desktop", "Documents", "Downloads"],
+    "/Users/Guest/Desktop": ["notes.txt", "screenshot.png"]
+  };
+
+  // Utilities
+  function write(text, opts={}) {
+    const el = document.createElement('div');
+    if (opts.html) el.innerHTML = text;
+    else el.textContent = text;
+    output.appendChild(el);
+    // auto-scroll
+    output.scrollTop = output.scrollHeight;
+  }
+
+  function writePromptEcho(cmd) {
+    const line = document.createElement('div');
+    line.innerHTML = `<span style="color:#8bd5ff;font-weight:700">${promptLabel.textContent}</span> ${escapeHtml(cmd)}`;
+    output.appendChild(line);
+  }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+
+  // Commands implementation
+  const commands = {
+    help(args){
+      return [
+        "Supported (simulated) commands:",
+        "  help           - show this help",
+        "  cls / clear    - clear screen",
+        "  echo <text>    - echo text",
+        "  dir / ls [path]- list files (simulated)",
+        "  cd <path>      - change directory (simulated)",
+        "  whoami         - show a user-like identity",
+        "  uname          - show browser user agent summary",
+        "  ping <host>    - simulate a ping",
+        "  ipconfig       - show simulated network info",
+        "  history        - show command history",
+        "  download <txt> - download the last output as a file",
+        "",
+        "Tip: This is a safe browser-only demo. To run real shell commands, create a secure backend and POST to it."
+      ].join("\n");
+    },
+    cls(){ clearScreen(); return ""; },
+    clear(){ clearScreen(); return ""; },
+    echo(args){ return args.join(" "); },
+    dir(args){
+      let path = args[0] || "/Users/Guest";
+      if (path === ".") path = "/Users/Guest";
+      const list = fakeFS[path];
+      if (!list) return `The system cannot find the path specified: ${path}`;
+      return list.join("\n");
+    },
+    ls(args){ return commands.dir(args); },
+    cd(args){
+      const path = args[0] || "/Users/Guest";
+      if (fakeFS[path]) {
+        promptLabel.textContent = `C:${path.replace("/", "\\")}>`;
+        return "";
+      } else {
+        return `The system cannot find the path specified: ${path}`;
+      }
+    },
+    whoami(){ return "guest"; },
+    uname(){ return navigator.userAgent; },
+    ping(args){
+      const host = args[0] || "example.com";
+      // simulate 4 pings with randomized latency
+      let lines = [];
+      for (let i=0;i<4;i++){
+        const ms = Math.floor(20 + Math.random()*120);
+        lines.push(`Reply from ${host}: time=${ms}ms`);
+      }
+      lines.push(`Ping statistics for ${host}: Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)`);
+      return lines.join("\n");
+    },
+    ipconfig(){
+      // simulated; browsers cannot know local IP without special APIs
+      return [
+        "Windows IP Configuration",
+        "",
+        "Ethernet adapter Ethernet:",
+        "   Connection-specific DNS Suffix  . :",
+        "   IPv4 Address. . . . . . . . . . . : 192.168.1.120",
+        "   Subnet Mask . . . . . . . . . . . : 255.255.255.0",
+        "   Default Gateway . . . . . . . . . : 192.168.1.1"
+      ].join("\n");
+    },
+    history(){ return history.map((h,i)=>`${i+1}  ${h}`).join("\n"); },
+    download(args){
+      const blob = new Blob([output.textContent], {type:"text/plain;charset=utf-8"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = (args[0] || "terminal-output") + ".txt";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return "Downloaded terminal contents.";
+    },
+    // raw-run: demo only; do NOT enable in production unless backend is secure.
+    _rawrun(args){
+      /* Example use (backend required):
+         POST JSON { "command": "ls -la" } to a secure endpoint that executes safely (sandboxed).
+         Extremely dangerous to expose without auth and sandboxing!
+      */
+      return "Raw run disabled in demo for safety.";
+    }
+  };
+
+  function clearScreen(){
+    output.innerHTML = '';
+  }
+
+  function processCommand(line){
+    if (!line.trim()) return;
+    history.push(line);
+    histIndex = history.length;
+    writePromptEcho(line);
+    const parts = line.trim().split(/\s+/);
+    const cmd = parts[0].toLowerCase();
+    const args = parts.slice(1);
+    const fn = commands[cmd];
+    if (fn){
+      try {
+        const res = fn(args);
+        if (res) write(res);
+      } catch (e){
+        write("Error executing command: " + e.message);
+      }
+    } else {
+      // Unknown command — give simulated advice
+      write(`'${cmd}' is not recognized as an internal or external command,\noperable program or batch file.`);
+    }
+  }
+
+  // input events
+  cmdInput.addEventListener('keydown', (e) => {
+    if (e.key === "Enter"){
+      const txt = cmdInput.value;
+      processCommand(txt);
+      cmdInput.value = "";
+      e.preventDefault();
+    } else if (e.key === "ArrowUp"){
+      if (history.length && histIndex > 0) histIndex--;
+      if (history[histIndex]) cmdInput.value = history[histIndex];
+      e.preventDefault();
+    } else if (e.key === "ArrowDown"){
+      if (history.length && histIndex < history.length-1) histIndex++;
+      else histIndex = history.length;
+      cmdInput.value = history[histIndex] || "";
+      e.preventDefault();
+    }
+  });
+
+  helpBtn.addEventListener('click', ()=> {
+    processCommand("help");
+    cmdInput.focus();
+  });
+  clearBtn.addEventListener('click', ()=> {
+    clearScreen(); cmdInput.focus();
+  });
+
+  // initial greeting
+  write("Microsoft Windows [Version 10.0.22000]");
+  write("(c) Microsoft Corporation. All rights reserved.\n");
+  write("Type 'help' to see available simulated commands.\n");
+  cmdInput.focus();
+
+  // Draggable terminal within the page (simulates overlay dragging)
+  (function makeDraggable(){
+    const term = document.getElementById('terminal');
+    const title = document.getElementById('titlebar');
+    let dragging=false, startX=0, startY=0, origLeft=0, origTop=0;
+    title.addEventListener('mousedown', (ev)=>{
+      dragging=true;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      const rect = term.getBoundingClientRect();
+      origLeft = rect.left;
+      origTop = rect.top;
+      title.style.cursor = 'grabbing';
+    });
+    window.addEventListener('mousemove', (ev)=>{
+      if (!dragging) return;
+      let dx = ev.clientX - startX, dy = ev.clientY - startY;
+      term.style.position = 'fixed';
+      term.style.left = (origLeft + dx) + 'px';
+      term.style.top = (origTop + dy) + 'px';
+      term.style.right = 'auto';
+    });
+    window.addEventListener('mouseup', ()=> { dragging=false; title.style.cursor='grab' });
+  })();
+
+  // Title action buttons (minimize / maximize / close)
+  document.getElementById('minimize').addEventListener('click', ()=>{
+    const term = document.getElementById('terminal');
+    if (term.style.height && term.style.height !== '44px'){
+      term._prevSize = {height:term.style.height, width:term.style.width};
+      term.style.height = '44px';
+    } else {
+      term.style.height = term._prevSize?.height || '520px';
+    }
+  });
+  document.getElementById('maximize').addEventListener('click', ()=>{
+    const term = document.getElementById('terminal');
+    if (!term._maxed){
+      term._prevPos = {left: term.style.left, top: term.style.top, width: term.style.width, height: term.style.height};
+      term.style.left = '0px'; term.style.top = '0px';
+      term.style.width = '100%'; term.style.height = '100%';
+      term.style.borderRadius = '0';
+      term._maxed = true;
+    } else {
+      if (term._prevPos){
+        term.style.left = term._prevPos.left; term.style.top = term._prevPos.top;
+        term.style.width = term._prevPos.width; term.style.height = term._prevPos.height;
+      } else {
+        term.style.width = '820px'; term.style.height = '520px';
+      }
+      term.style.borderRadius = '';
+      term._maxed = false;
+    }
+  });
+  document.getElementById('close').addEventListener('click', ()=>{
+    // simply hide the terminal
+    document.getElementById('terminal').style.display = 'none';
+  });
+
+  // Accessibility: focus output on click
+  output.addEventListener('click', ()=> cmdInput.focus());
+
+  // OPTIONAL: example of sending a command to a backend (commented)
+  /*
+  async function runOnServer(command){
+    // ---- DANGER ZONE: server must be secure and sandboxed! ----
+    // Example:
+    // const resp = await fetch('https://your-secure-runner.example/api/exec', {
+    //   method:'POST',
+    //   headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer ...' },
+    //   body: JSON.stringify({command})
+    // });
+    // const data = await resp.json();
+    // return data.output;
+    return "Server execution not configured in demo.";
+  }
+  */
+
+})();
+</script>
+</body>
+</html>
